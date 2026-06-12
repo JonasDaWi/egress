@@ -22,6 +22,30 @@ import (
 	"github.com/linkdata/deadlock"
 )
 
+// TrackTimingInfo holds NTP-based timing data captured from RTCP Sender Reports
+// during a per-track egress. Together with the container's internal start_time
+// (from ffprobe on the output file), consumers can reconstruct the exact
+// wall-clock time of the first media sample without relying on the ~2 s
+// GStreamer pipeline startup delay (D) to cancel between tracks.
+//
+// Formula for first-sample wall-clock (Unix nanoseconds):
+//
+//	ntp_unix_ns  = (FirstSRNTPTimestamp>>32 - 2208988800) * 1e9
+//	             + (FirstSRNTPTimestamp & 0xFFFFFFFF) * 1e9 / (1<<32)
+//	first_sample = ntp_unix_ns + int64(FirstPacketRTPTimestamp-FirstSRRTPTimestamp)
+//	             * int64(1e9) / int64(ClockRate)
+//
+// For audio (clock_rate=48000) the result is the wall-clock of the first Opus
+// frame. For video (clock_rate=90000) add the container start_time (seconds) *
+// 1e9 to get the wall-clock of the first keyframe.
+type TrackTimingInfo struct {
+	TrackID                 string `json:"track_id"`
+	ClockRate               uint32 `json:"clock_rate"`
+	FirstPacketRTPTimestamp uint32 `json:"first_packet_rtp_ts,omitempty"`
+	FirstSRNTPTimestamp     uint64 `json:"first_sr_ntp_ts,omitempty"`
+	FirstSRRTPTimestamp     uint32 `json:"first_sr_rtp_ts,omitempty"`
+}
+
 type Manifest struct {
 	EgressID          string `json:"egress_id,omitempty"`
 	RoomID            string `json:"room_id,omitempty"`
@@ -36,10 +60,25 @@ type Manifest struct {
 	AudioTrackID      string `json:"audio_track_id,omitempty"`
 	VideoTrackID      string `json:"video_track_id,omitempty"`
 
+	// Per-track NTP timing captured from RTCP Sender Reports.
+	// Populated for track egress (RequestTypeTrack, RequestTypeTrackComposite).
+	TrackTimings []*TrackTimingInfo `json:"track_timings,omitempty"`
+
 	mu        deadlock.Mutex
 	Files     []*File     `json:"files,omitempty"`
 	Playlists []*Playlist `json:"playlists,omitempty"`
 	Images    []*Image    `json:"images,omitempty"`
+}
+
+// SetTrackTimings stores per-track RTCP SR timing info into the manifest.
+// Safe to call concurrently; overwrites any previous value.
+func (m *Manifest) SetTrackTimings(timings []*TrackTimingInfo) {
+	if len(timings) == 0 {
+		return
+	}
+	m.mu.Lock()
+	m.TrackTimings = timings
+	m.mu.Unlock()
 }
 
 type File struct {

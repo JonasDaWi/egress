@@ -1009,11 +1009,45 @@ func (c *Controller) updateEndTime() {
 	}
 }
 
+// populateManifestTimings collects RTCP SR–based timing from each TrackSource
+// and stores the result in the manifest so it is written into EG_*.json.
+// Called once, just before the manifest is serialised and uploaded.
+func (c *Controller) populateManifestTimings() {
+	if c.Manifest == nil {
+		return
+	}
+
+	var timings []*config.TrackTimingInfo
+	for _, ts := range c.AudioTracks {
+		if ts.FirstSRNTPTimestamp != 0 {
+			timings = append(timings, &config.TrackTimingInfo{
+				TrackID:                 ts.TrackID,
+				ClockRate:               ts.ClockRate,
+				FirstPacketRTPTimestamp: ts.FirstPacketRTPTimestamp,
+				FirstSRNTPTimestamp:     ts.FirstSRNTPTimestamp,
+				FirstSRRTPTimestamp:     ts.FirstSRRTPTimestamp,
+			})
+		}
+	}
+	if c.VideoTrack != nil && c.VideoTrack.FirstSRNTPTimestamp != 0 {
+		timings = append(timings, &config.TrackTimingInfo{
+			TrackID:                 c.VideoTrack.TrackID,
+			ClockRate:               c.VideoTrack.ClockRate,
+			FirstPacketRTPTimestamp: c.VideoTrack.FirstPacketRTPTimestamp,
+			FirstSRNTPTimestamp:     c.VideoTrack.FirstSRNTPTimestamp,
+			FirstSRRTPTimestamp:     c.VideoTrack.FirstSRRTPTimestamp,
+		})
+	}
+	c.Manifest.SetTrackTimings(timings)
+}
+
 // uploadManifest happens last, after all sinks have finished
 func (c *Controller) uploadManifest() {
 	if c.Manifest == nil {
 		return
 	}
+
+	c.populateManifestTimings()
 
 	b, err := c.Manifest.Close(c.Info.EndedAt)
 	if err != nil {
@@ -1091,3 +1125,4 @@ func (c *Controller) getImageSink(name string) *sink.ImageSink {
 
 	return nil
 }
+

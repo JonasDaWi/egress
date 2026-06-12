@@ -315,6 +315,13 @@ func (w *AppWriter) readNext() {
 		w.initialized = true
 		packets = ready
 		w.lastReceived.Store(ready[len(ready)-1].ReceivedAt)
+
+		// Capture the RTP timestamp of the first packet written to the output
+		// file. Combined with the RTCP SR NTP anchor stored in TrackSource, the
+		// merger can reconstruct the exact wall-clock of the first media sample.
+		if w.trackSource != nil && w.trackSource.FirstPacketRTPTimestamp == 0 && len(packets) > 0 {
+			w.trackSource.FirstPacketRTPTimestamp = packets[0].Packet.Timestamp
+		}
 	} else {
 		w.lastReceived.Store(receivedAt)
 	}

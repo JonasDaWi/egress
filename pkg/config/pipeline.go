@@ -20,6 +20,7 @@ import (
 	"net/url"
 	"path"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-gst/go-gst/gst/app"
@@ -122,6 +123,29 @@ type TrackSource struct {
 	ClockRate          uint32
 	TempoController    *tempo.Controller
 	OnKeyframeRequired func()
+
+	// NTP-based timing captured during recording for sub-millisecond A/V sync.
+	// FirstPacketRTPTimestamp is the RTP clock of the first packet written to
+	// the output file, set by AppWriter on the first processed packet.
+	// FirstSR* are from the first RTCP Sender Report received for this track,
+	// set by SDKSource when the SR arrives.
+	firstSRMu               sync.Mutex
+	firstSRCaptured         bool
+	FirstPacketRTPTimestamp uint32
+	FirstSRNTPTimestamp     uint64
+	FirstSRRTPTimestamp     uint32
+}
+
+// SetFirstSR records the NTP and RTP timestamps from the first RTCP Sender
+// Report received for this track. Idempotent; subsequent calls are no-ops.
+func (ts *TrackSource) SetFirstSR(ntpTimestamp uint64, rtpTimestamp uint32) {
+	ts.firstSRMu.Lock()
+	defer ts.firstSRMu.Unlock()
+	if !ts.firstSRCaptured {
+		ts.firstSRCaptured = true
+		ts.FirstSRNTPTimestamp = ntpTimestamp
+		ts.FirstSRRTPTimestamp = rtpTimestamp
+	}
 }
 
 type AudioConfig struct {

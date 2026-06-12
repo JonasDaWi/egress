@@ -22,6 +22,7 @@ import (
 
 	"github.com/frostbyte73/core"
 	"github.com/linkdata/deadlock"
+	"github.com/pion/rtcp"
 	"github.com/pion/webrtc/v4"
 	"go.uber.org/atomic"
 
@@ -628,12 +629,34 @@ func (s *SDKSource) subscribe(track lksdk.TrackPublication) error {
 
 		logger.Infow("subscribing to track", "trackID", track.SID())
 
-		pub.OnRTCP(s.sync.OnRTCP)
+		trackID := pub.SID()
+		pub.OnRTCP(func(pkt rtcp.Packet) {
+			s.sync.OnRTCP(pkt)
+			if sr, ok := pkt.(*rtcp.SenderReport); ok {
+				s.captureFirstSR(trackID, sr)
+			}
+		})
 
 		return pub.SetSubscribed(true)
 	}
 
 	return errors.ErrSubscriptionFailed
+}
+
+// captureFirstSR records the NTP/RTP mapping from the first RTCP Sender Report
+// received for a given track. The data flows into the track's TrackSource so
+// that, when recording ends, it can be embedded in the EG_*.json manifest for
+// sub-millisecond A/V sync reconstruction by downstream consumers.
+func (s *SDKSource) captureFirstSR(trackID string, sr *rtcp.SenderReport) {
+	for _, ts := range s.AudioTracks {
+		if ts.TrackID == trackID {
+			ts.SetFirstSR(uint64(sr.NTPTime), sr.RTPTime)
+			return
+		}
+	}
+	if s.VideoTrack != nil && s.VideoTrack.TrackID == trackID {
+		s.VideoTrack.SetFirstSR(uint64(sr.NTPTime), sr.RTPTime)
+	}
 }
 
 // ----- Callbacks -----
